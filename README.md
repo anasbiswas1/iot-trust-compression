@@ -1,68 +1,75 @@
-# Pruning-Induced Decision-Boundary Reallocation in Fine-Grained IoT Intrusion Classification
+# Input-Layer Starvation: Why Per-Layer Pruning Breaks IoT Intrusion Detectors
 
-**Repository companion for the Computer Networks submission.**
+Code, notebooks and result tables for the preprint
+[arXiv:2609.30729](https://arxiv.org/abs/2609.30729) by Md Anas Biswas, School of Computing, University of
+Portsmouth. The preprint's results are at commit `a0559c6` on `main`.
 
-Author: Md Anas Biswas, School of Computing, University of Portsmouth.
+## In short
 
-## What the archived experiments support
+Pruning makes a model smaller by setting its smallest weights to zero. The usual recipe removes the same share of
+weights from every layer. In the small two-layer convolutional detector studied here (CICIoT2023, 34 classes), the first
+layer has only 192 weights, so at 80% sparsity it keeps 38. That starves the layer that reads the input.
 
-The primary experiment studies a 34-class CICIoT2023 CNN1D under M0, prune50, prune80, distillation, float16, and dynamic int8 quantisation of `Linear` layers.
+- **What breaks.** Across five models, macro-F1 (the F1 score averaged over the 34 classes, so every class counts
+  equally) falls from 0.542 to 0.271, and 17 of 34 classes are badly damaged.
+- **Why.** After fine-tuning under that starved first layer, the running means of the first normalisation
+  (BatchNorm) layer move, and the deployed model inherits them. The number of weights left is not the cause on its
+  own: an MLP and a small transformer with the same number of weights or fewer lose at most 0.096.
+- **How to prevent it.** Keep the first layer unpruned, or prune by one threshold across all layers (global
+  pruning). At the same total sparsity the loss is then 0.013 and 0.014.
+- **How to repair a pruned model.** Recompute the normalisation statistics on unlabelled training data, with no
+  weight changed. The loss falls to 0.039, and the share of benign traffic flagged as an attack is 33 in 100,
+  against 29 in 100 for the unpruned model.
+- **Security cost.** On the attack types that per-layer pruning tends to break, chosen on validation data, the
+  pruned detector gives 72 in 100 attacks a wrong label, the first-layer-protected detector 50 and the unpruned
+  detector 47.
 
-The bounded findings are:
+The pattern is repeated on TON_IoT.
 
-- Moderate pruning can create class-specific recall losses that are not localised by aggregate scores.
-- Under prune80, the main attack errors are predominantly **attack-to-attack fine-type substitutions**, not demonstrated silent attack-to-benign passage. Benign traffic is also routed to attack labels, creating a separate false-alert burden.
-- Under the archived identical-split probe and the stricter train/validation-to-test replication, recall changes much more than relative linear decodability. The conclusion is retained decodability, not perfect representational invariance.
-- Affected samples consolidate onto dominant or decision-favoured confusable labels. Raw class frequency does not consistently determine the transfer direction.
-- Body-only pruning with a dense trainable head reproduces the persistent class-failure pattern more closely than head-only pruning. Classification-head deletion is therefore not a complete explanation.
-- A dense replacement head recovers aggregate macro-F1 but reduces whole-model sparsity and transfers error to some former absorber classes. It is a recall-recovery trade-off, not a cost-free trust-preserving method.
-- The archived baseline diagnostic is **retrospective** because its covariates were assembled on the evaluation partition. It is not presented as validated pre-deployment forecasting.
-- TON_IoT provides a qualitative external collapse-probe-recovery check, not population-wide generality.
+## The notebooks
 
-The current CNN int8 cell is **Linear-layer dynamic quantisation**, leaving the Conv1d body in FP32. It is not full-model CNN int8.
+**Notebooks 30 to 48** are the Input-Layer Starvation study. Each writes its tables to `results/tables/comnet/`
+under the file prefix shown.
 
-## Computer Networks extension notebooks
-
-The extension notebooks write only new outputs under `results/tables/comnet/`.
-
-| Notebook | Purpose | Compute |
+| Notebook | Question | Result files |
 |---|---|---|
-| `09_comnet_security_semantics_and_recovery.ipynb` | Binary, alert-family, fine-type, attack-to-benign, benign-to-attack, substitution, calibration, and recovered-head audit | Light/medium if checkpoints exist |
-| `10_validation_tiers_and_safe_prediction.ipynb` | Validation-frozen tiers and validation-only predictor covariates with test-only targets and family-held-out evaluation | Light/medium if checkpoints or archived targets exist |
-| `11_independent_paired_pruning_seeds.ipynb` | Independently train five baselines and prune each at 50/80%; paired effects and mask overlap | Heavy GPU run |
-| `12_strict_probes_batchnorm_sparse_head.ipynb` | Strict train/validation-to-test probes, strict pairwise probes, BatchNorm-only recalibration, dense-versus-sparse replacement-head control | Medium/heavy |
-| `13_comnet_deployment_benchmark.ipynb` | Actual serialized bytes, visible nonzeros, dense CPU latency, p95 latency, throughput, and RSS snapshots | CPU; run on reportable hardware |
+| 30 | Does a simple law decide which classes collapse? | `law_test_*` |
+| 31, 32 | Does the collapse appear in a transformer, at matched remaining weights? | `transformer_*`, `capacity_axis_combined.csv` |
+| 33 | The same question for an MLP | `mlp_capacity_*`, `mlp_prune90_*` |
+| 34 | Protecting the first layer and global pruning against per-layer pruning | `cnn_policy_*`, `cnn_global80_*` |
+| 35 | Dose-response: first-layer sparsity against damage, with an MLP control | `input_starvation_*` |
+| 36, 37 | Do surviving input channels carry the damage? | `live_channel_*`, `tap_distribution_*` |
+| 38 | Replication on TON_IoT | `ton_starvation_*` |
+| 39, 39b | Security consequence: attack types the pruned detector gets wrong | `threat_model_*`, `threat_model_v2_*` |
+| 40 | What the fixes cost in model size and speed | `defence_*` |
+| 41 | Gradual pruning with recovery | `gradual_*` |
+| 42 | MLP input layer: covered features or live units? | `mlp_grid_*` |
+| 43 | Effective rank of the first layer: one mediator for both architectures? | `effective_rank_*` |
+| 44 | Sensitivity to how attack types are grouped into families | `mapping_sensitivity_*` |
+| 45 | Does the onset depend on the number of filters? | `filter_sweep_*` |
+| 46 | Four controls requested in review | `controls_*` |
+| 47 | Normalisation displacement and recalibration | `recal_*` |
+| 48 | Why small differences in the statistics cause a large collapse | `sensitivity_*` |
 
-Read `COMPUTER_NETWORKS_RUN_ORDER.md` before running them.
+**Notebooks 00 to 13** and the unnumbered notebooks are the earlier diagnostic study on the same detectors:
+data preparation and the frozen split (00), baselines (01), the compression matrix (02), trust measures, probes,
+robustness, diagnostics and recovery (03 to 12), and a CPU deployment benchmark (13). Their outputs are under
+`results/tables/baseline/`, `compression/`, `explain/`, `comnet/` and `results/figures/`.
+`REPRODUCIBILITY.md` maps them to their code.
 
-## Canonical archived code
+## Data
 
-| Manuscript component | Canonical code |
-|---|---|
-| Baseline training/evaluation | `src/train.py` |
-| Compression matrix | `src/compression.py` |
-| Archived relative probes, consolidation, and rank | `src/explain.py` |
-| Archived retrospective diagnostic | `src/predict.py` |
-| Decision-layer recovery | `src/mitigate.py` |
-| Computer Networks extension analyses | `src/comnet_audit.py`, notebooks 09-13 |
+- CICIoT2023 (Canadian Institute for Cybersecurity):
+  [unb.ca/cic/datasets/iotdataset-2023.html](https://www.unb.ca/cic/datasets/iotdataset-2023.html)
+- TON_IoT network data (UNSW Canberra):
+  [research.unsw.edu.au/projects/toniot-datasets](https://research.unsw.edu.au/projects/toniot-datasets)
 
-`src/crux.py` and `src/diagnostic.py` are tested compatibility interfaces. They replace former dead public stubs but do not retroactively generate archived results.
+Notebook 00 downloads both from Kaggle mirrors into `data/raw/` on Google Drive. Raw data, model checkpoints and
+credentials are not stored in this repository.
 
-## Safe setup
+## Running
 
-Never put GitHub, Kaggle, cloud, or API credentials in source files or notebooks.
-
-```bash
-git clone https://github.com/anasbiswas1/iot-trust-compression.git
-cd iot-trust-compression
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-comnet.txt
-```
-
-For Colab, mount Drive and use the repository already stored there. Do not paste a token into a notebook.
+The notebooks were run on Google Colab with the repository on Google Drive:
 
 ```python
 from google.colab import drive
@@ -74,22 +81,35 @@ os.chdir(REPO)
 sys.path.insert(0, REPO)
 ```
 
-## Result boundaries
+For a local copy:
 
-- Existing files under `results/` are archived evidence for the manuscript.
-- The update package does not overwrite archived results, datasets, models, or logs.
-- New extension outputs are written under `results/tables/comnet/`.
-- Do not update manuscript numbers until the new CSVs have been inspected and independently checked.
+```bash
+git clone https://github.com/anasbiswas1/iot-trust-compression.git
+cd iot-trust-compression
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt -r requirements-comnet.txt
+```
 
-## Release discipline
+Never put GitHub, Kaggle, cloud or API credentials in source files or notebooks (see `SECURITY.md`).
 
-Before journal submission:
+## Related repositories
 
-1. complete the required extension notebooks;
-2. reconcile every inserted number against its CSV;
-3. remove any credential file from the working tree and Git history;
-4. run the repository tests;
-5. create a tagged release;
-6. record the exact tag and commit hash in the manuscript.
+- [trustworthiness-under-compression](https://github.com/anasbiswas1/trustworthiness-under-compression):
+  an earlier conference study (IHCONCS 2026) on calibration and explanation faithfulness of compressed IoT
+  intrusion detectors.
+- [saber-ids](https://github.com/anasbiswas1/saber-ids): a later study of saliency, recovery and normalisation
+  in pruned IoT detectors, split from this repository with its full history.
 
-See `REPRODUCIBILITY.md`, `SECURITY.md`, `COMPUTER_NETWORKS_RUN_ORDER.md`, and `MANUSCRIPT_UPDATE_MAP.md`.
+## Citation
+
+```bibtex
+@misc{biswas2026inputlayer,
+  author        = {Biswas, Md Anas},
+  title         = {Input-Layer Starvation: Why Per-Layer Pruning Breaks {IoT} Intrusion Detectors},
+  year          = {2026},
+  eprint        = {2609.30729},
+  archivePrefix = {arXiv},
+  note          = {Code: https://github.com/anasbiswas1/iot-trust-compression}
+}
+```
